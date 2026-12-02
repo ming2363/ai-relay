@@ -241,7 +241,7 @@ Marketplace name: `ai-relay`.
 ## 🚀 Quick start
 
 1. Install both plugins with the commands above, then open a new session.
-2. Log in to the CLIs you pay for. Check them with `relay providers`, or on the Providers page.
+2. Log in to the CLIs you pay for. Check them with `relay providers`, or on the Providers page. The agy row shows "logged in" directly.
 3. Switch to auto and describe the work:
 
 ```text
@@ -404,6 +404,12 @@ No. That provider is skipped. Install and log in when you want it, then check `r
 **Will a worker rewrite the repo?**
 
 A read-only dispatch does not get a write mode. A writable dispatch has to name its write scope, and an overlapping scope is refused. Afterward, edits outside the scope are flagged. Workers cannot commit or push. Codex cannot write outside the current project. Turn off full access and agy or Grok can no longer run commands. Claude still has to accept the diff. A worker report is evidence, not the conclusion.
+
+**How do I know whether agy is still logged in?**
+
+`relay providers` shows "logged in", "login expired" or "login unknown" on the agy row, and `relay providers --json` has the same as a `login` field. The answer comes from the last quota probe: if the quota came back, agy is logged in. The lead model gets the same line in its status summary, so it does not have to guess.
+
+Reading the macOS keychain occasionally times out in agy, and it then reports "not logged in" although the token is still valid. The plugin re-checks once in that case (no quota used, no browser login page) and only stops dispatching and asks you to sign in again when the re-check confirms it.
 
 **Where do the quota numbers come from?**
 

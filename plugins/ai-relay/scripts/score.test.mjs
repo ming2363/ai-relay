@@ -1,7 +1,12 @@
 // ai-relay 模型打分路由单元测试
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreRoute } from "./score.mjs";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+// 打分会读登录失效标记：用临时目录，不读本机真实状态（本机 agy 若被标记失效会让所有 agy 候选消失）
+process.env.AI_RELAY_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "relay-score-"));
+const { scoreRoute } = await import("./score.mjs");
 
 test("1. 停用厂商、blocked 额度进入 skipped，并带正确的 why", () => {
   const cfg = {

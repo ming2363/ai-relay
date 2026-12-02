@@ -4,6 +4,20 @@
 
 ai-relay 及面板 ai-relay-status 的版本变化，新版本在前。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## v0.30.7
+
+<sub>2026-12-02</sub>
+
+### 修复
+
+- **agy 钥匙串抖动不再被误判为登录失效**：agy 读 macOS 钥匙串偶尔超时（`keyringAuth: timed out after 10s`），令牌仍有效却按未登录走登录流程并打印登录 URL；此前据此打上粘性标记后永不自愈，必须手动 `relay quota --force` 才能恢复。现在派单报登录失效时先用无头模式（`AGY_CLI_NONINTERACTIVE_HEADLESS=1`，不弹浏览器登录页）跑一次零配额 `/usage` 复核，查得到额度即判为抖动不记录；缓存里已有失效标记时，派单前也复核一次，通过则清除标记照常派发，5 分钟内不重复复核。
+- **`score.test.mjs` 不再读本机真实状态**：打分测试改用临时目录，避免本机 agy 被标记失效时所有 agy 候选消失导致测试失败。
+
+### 新增
+
+- **明确显示 agy 的登录状态**：`relay providers` 的 agy 行显示「已登录 / 登录已失效 / 登录状态待确认」，`--json` 输出对应 `login` 字段；主模型收到的状态摘要里也有同样一行（如「agy：已登录，可以派单」），不用再从额度数字反推。结论来自最近一次额度查询，查得到额度即已登录。
+- README 新增「怎么知道 agy 是不是还登录着」说明。
+
 ## v0.30.6
 
 <sub>2026-11-28</sub>

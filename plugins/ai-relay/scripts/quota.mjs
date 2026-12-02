@@ -296,12 +296,15 @@ export function parseAgyUsage(text, now) {
   return out;
 }
 
-export function agyRows(bin, cwd, now) {
+export function agyRows(bin, cwd, now, { headless = false } = {}) {
+  // 无头模式下 agy 鉴权失败只报错退出，不会拉起浏览器登录页（复核探测用）
+  const env = headless ? { ...process.env, AGY_CLI_NONINTERACTIVE_HEADLESS: "1" } : process.env;
   const res = spawnSync(bin, ["-p", "/usage", "--output-format", "text", "--print-timeout", "20s", "--sandbox", "--mode", "plan"], {
     cwd,
     encoding: "utf8",
     timeout: 30_000,
     stdio: ["ignore", "pipe", "pipe"],
+    env,
   });
   if (res.status !== 0) throw new Error((res.stderr || res.stdout || `退出码 ${res.status}`).trim().slice(0, 200));
   const rows = parseAgyUsage(res.stdout || "", now);
@@ -393,6 +396,46 @@ export function loginRequiredProviders(stateDir) {
   const out = new Set();
   if (src && (src.authRequired || (src.error && isAgyAuthError(src.error)))) out.add("antigravity");
   return out;
+}
+
+// agy 报"登录失效"时先复核一次：读 macOS 钥匙串偶尔超时，令牌本身还有效，agy 却按未登录走登录流程并打印登录 URL，
+// 光看输出分不清真假。这里用不耗额度、不弹登录页的 /usage 再查一次：查得到额度就是抖动，不记失效。
+// 返回 true 表示确认登录失效（探测也失败或没报出额度），false 表示只是抖动。
+export function confirmAgyLoginLost(bin, cwd, now = Date.now()) {
+  if (!bin) return true;
+  try {
+    agyRows(bin, cwd, now, { headless: true });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+// 缓存里已有"登录失效"标记时，派单前先复核：是钥匙串抖动就清掉标记放行，确认失效才继续拦截。
+// 复核要跑一次 agy（约 3 秒），5 分钟内只做一次；复核本身失败（网络等）按仍失效处理，不动标记。
+// 返回 true 表示仍应拦截。
+export function recheckAgyLogin(stateDir, bin, now = Date.now(), cwd) {
+  const src = loadCache(stateDir).sources?.agy;
+  if (!src?.authRequired) return false;
+  if (src.recheckAt && now - src.recheckAt < AGY_MIN_INTERVAL_MS) return true;
+  const file = cachePath(stateDir);
+  withFileLock(file, () => {
+    const cache = loadCache(stateDir);
+    const cur = cache.sources?.agy;
+    if (cur) cache.sources.agy = { ...cur, recheckAt: now };
+    writeFileAtomic(file, JSON.stringify(cache, null, 2));
+  });
+  if (!confirmAgyLoginLost(bin, cwd, now)) {
+    withFileLock(file, () => {
+      const cache = loadCache(stateDir);
+      const cur = cache.sources?.agy || {};
+      const { authRequired: _a, recheckAt: _r, error: _e, ...rest } = cur;
+      cache.sources.agy = { ...rest, error: null, attemptAt: now };
+      writeFileAtomic(file, JSON.stringify(cache, null, 2));
+    });
+    return false;
+  }
+  return true;
 }
 
 // 派单时 agy 报登录失效：记下来，之后不再派给它，也不再自动查额度（每碰一次 agy 都会弹浏览器登录页）

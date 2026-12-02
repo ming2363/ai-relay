@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import {
-  RELAY_SCRIPT, JOBS_DIR, MODES, PLUGIN_ROOT, STATE_DIR, ROLE_TEXT, isEnabled, loginBlocked, loadConfig, quotaSource, readHistory, getMode, setMode, readQuotaRows, poolStatus,
+  RELAY_SCRIPT, JOBS_DIR, MODES, PLUGIN_ROOT, STATE_DIR, ROLE_TEXT, isEnabled, loginBlocked, loginState, loadConfig, quotaSource, readHistory, getMode, setMode, readQuotaRows, poolStatus,
   providerPools, poolOfModel, resolveModel, fmtPool, fmtTime, resolveBin, ensureStateDir,
   hasProviderKey, loadSecrets, maskSecretValue, normalizeBaseUrl, saveSecrets, secretsPath,
   allJobRecords, setVerdict, VERDICTS, recordPick, pickReason, capsOf, fullAccessOn, fullAccessSupported, cleanup, storageUsage, RETENTION_DAYS,
@@ -15,7 +15,7 @@ import {
   getWorkspaceActivityMtime, recordMeteredUsage, meteredUsedToday, meteredCapReached,
   lineSnapshot, snapshotDelta, maskSecrets, withoutOtherWriters, scopeLineSnapshot,
 } from "./lib.mjs";
-import { refreshCache, refreshGrok, loadCache, detectQuotaExhausted, markPoolExhausted, parseResetMs, isAgyAuthError, markAgyLoginRequired } from "./quota.mjs";
+import { refreshCache, refreshGrok, loadCache, detectQuotaExhausted, markPoolExhausted, parseResetMs, isAgyAuthError, markAgyLoginRequired, confirmAgyLoginLost, recheckAgyLogin } from "./quota.mjs";
 import { scoreRoute, parseLevel, parseEffort, resolveEffort, modelTier, tierAllowed, LEVEL_TEXT, TIER_TEXT, EFFORT_TEXT, THINKING_TOKENS } from "./score.mjs";
 import {
   getModels, loadModelsCache, findModelPool, setProviderDefaultModel, buildModelPools,
@@ -601,8 +601,11 @@ export async function executeJob(job, testOpts = {}) {
   let taskSecret = "";
   try {
     const prov = cfg.providers?.[job.provider];
-    // 兜底：排队中的任务在 agy 登录失效后才开跑，也不能去碰 agy（会弹浏览器登录页）
-    if (!testOpts.bin && loginBlocked(prov)) throw new Error(`${job.provider} 登录已失效，未执行。请提醒用户在终端运行 ${prov.cli?.bin || job.provider} 重新登录，登好后运行 relay quota --force`);
+    // 兜底：排队中的任务在 agy 登录失效后才开跑，也不能去碰 agy（会弹浏览器登录页）。
+    // 标记可能是钥匙串抖动造成的误判：先复核一次，是抖动就清掉标记照常执行
+    if (!testOpts.bin && loginBlocked(prov) && recheckAgyLogin(testOpts.stateDir || STATE_DIR, prov.cli?.bin || job.provider, Date.now(), job.cwd)) {
+      throw new Error(`${job.provider} 登录已失效，未执行。请提醒用户在终端运行 ${prov.cli?.bin || job.provider} 重新登录，登好后运行 relay quota --force`);
+    }
     const needsSecret = !!prov?.env && Object.values(prov.env).some((value) => String(value).includes("{secret}"));
     const secrets = testOpts.secrets || (needsSecret ? loadSecrets() : {});
     ({ env: spawnEnv, secret: taskSecret } = resolveJobEnv(cfg, job, secrets));
@@ -858,13 +861,21 @@ export async function executeJob(job, testOpts = {}) {
   }
   // 员工命令行报额度用完（额度接口可能还显示充足）：只在任务没成功时看标准错误和输出末尾，
   // 避免正常产出里碰巧写到 usage limit 之类的字样被误判。命中就把这个额度池临时记为用完 24 小时
-  // agy 报登录失效：记下来，之后不再派给它、不再自动查额度，提示钩子会让主模型提醒用户登录
+  // agy 报登录失效：先复核再记。读 macOS 钥匙串偶尔超时，令牌还有效却按未登录走登录流程并打印登录 URL，
+  // 光看输出分不清真假；用不耗额度、无头（不弹浏览器）的 /usage 再查一次，查得到额度就是抖动，不记失效。
+  // 确认失效才记下来：之后不再派给它、不再自动查额度，提示钩子会让主模型提醒用户登录
   const quotaProv = cfg.providers?.[job.provider]?.quota?.provider;
   if (job.status !== "done" && quotaProv === "antigravity" && isAgyAuthError(`${stderrStr}\n${stdoutStr.slice(-2000)}`)) {
-    job.loginRequired = true;
-    try {
-      markAgyLoginRequired(testOpts.stateDir || STATE_DIR, `${stderrStr}\n${stdoutStr.slice(-2000)}`.trim());
-    } catch {}
+    // 复核用厂商配置里的真实 agy；testOpts.bin 只是员工命令的替身，不能拿它复核
+    const agyBin = cfg.providers?.[job.provider]?.cli?.bin || "agy";
+    if (confirmAgyLoginLost(agyBin, job.cwd)) {
+      job.loginRequired = true;
+      try {
+        markAgyLoginRequired(testOpts.stateDir || STATE_DIR, `${stderrStr}\n${stdoutStr.slice(-2000)}`.trim());
+      } catch {}
+    } else {
+      job.loginJitter = true;
+    }
   }
   if (job.status !== "done" && detectQuotaExhausted(`${stderrStr}\n${stdoutStr.slice(-2000)}`)) {
     job.quotaExhausted = true;
@@ -1073,8 +1084,9 @@ async function cmdRun(opts) {
     console.error(`${provName} 已在 ai-relay 面板中停用，不外派。需要时在面板「厂商」页启用，或执行 relay provider enable ${provName}`);
     process.exit(3);
   }
-  // 登录失效时碰一次 agy 就弹一个浏览器登录页：不派，让用户先登录
-  if (loginBlocked(prov)) {
+  // 登录失效时碰一次 agy 就弹一个浏览器登录页：不派，让用户先登录。
+  // 标记可能是钥匙串抖动造成的误判：先复核一次，是抖动就清掉标记照常派
+  if (loginBlocked(prov) && recheckAgyLogin(STATE_DIR, prov.cli?.bin || provName, Date.now(), opts.cwd)) {
     console.error(`${provName} 登录已失效，不外派。请提醒用户在终端运行 ${prov.cli?.bin || provName} 重新登录，登好后运行 relay quota --force 恢复`);
     process.exit(3);
   }
@@ -1542,6 +1554,8 @@ export function summarizeProvider(cfg, name, prov, secrets) {
     canTest: prov.via === "relay",
     bin,
     binFound: bin ? !!resolveBin(bin) : false,
+    // 登录状态：ok 已登录｜expired 已失效｜unknown 未查过｜null 这家不靠登录态
+    login: loginState(prov),
     models: Object.values(prov.pools || {}).flat(),
     modelPools: buildModelPools(cfg, name, prov),
     roles: providerRoles(cfg, name),
@@ -1574,7 +1588,8 @@ function cmdProviders(opts) {
   for (const p of list) {
     const state = p.via === "self" ? "主控" : p.enabled ? "启用" : "已停用";
     const cli = p.bin ? `${p.bin}${p.binFound ? "" : "（未安装）"}` : "";
-    console.log(`${p.name.padEnd(12)} ${state.padEnd(4)}  ${p.label}  ${cli}  角色：${p.roles.map((r) => ROLE_TEXT[r] || r).join("、") || "—"}`);
+    const login = p.login === "ok" ? "已登录" : p.login === "expired" ? "登录已失效" : p.login === "unknown" ? "登录状态待确认" : "";
+    console.log(`${p.name.padEnd(12)} ${state.padEnd(4)}  ${p.label}  ${cli}${login ? `  ${login}` : ""}  角色：${p.roles.map((r) => ROLE_TEXT[r] || r).join("、") || "—"}`);
   }
 }
 

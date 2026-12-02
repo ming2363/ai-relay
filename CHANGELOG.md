@@ -4,6 +4,20 @@ English | [中文](CHANGELOG.zh-CN.md)
 
 All notable changes to ai-relay and its panel ai-relay-status, newest first. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## v0.30.7
+
+<sub>2026-12-02</sub>
+
+### Fixed
+
+- **Keychain jitter in agy is no longer mistaken for an expired login**: reading the macOS keychain occasionally times out in agy (`keyringAuth: timed out after 10s`), and agy then reports "not logged in" and prints a login URL although the token is still valid. The sticky flag this set never cleared on its own, so only a manual `relay quota --force` brought agy back. Now, when an agy job reports a login failure, the plugin first re-checks with a zero-quota `/usage` run in headless mode (`AGY_CLI_NONINTERACTIVE_HEADLESS=1`, no browser login page); if the quota comes back it is treated as jitter and nothing is recorded. When the cache already holds the flag, dispatch re-checks once before blocking and clears the flag if the re-check passes, at most once every 5 minutes.
+- **`score.test.mjs` no longer reads real local state**: the scoring tests use a temp directory, so a locally flagged agy no longer removes every agy candidate and fails the tests.
+
+### Added
+
+- **Explicit agy login state**: the agy row in `relay providers` shows "logged in / login expired / login unknown", with a matching `login` field in `--json` output. The lead model gets the same line in its status summary (for example "agy: logged in, dispatch OK"), so it no longer has to infer the state from quota numbers. The answer comes from the last quota probe: if the quota came back, agy is logged in.
+- README gains a "How do I know whether agy is still logged in?" entry.
+
 ## v0.30.6
 
 <sub>2026-11-28</sub>

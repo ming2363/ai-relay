@@ -5,7 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cachedRows, loginRequiredProviders } from "./quota.mjs";
+import { cachedRows, loadCache, loginRequiredProviders } from "./quota.mjs";
 
 export const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const RELAY_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "relay.mjs");
@@ -655,6 +655,23 @@ export function loginBlocked(prov, blocked = loginRequiredProviders(STATE_DIR)) 
   return !!prov?.quota?.provider && blocked.has(prov.quota.provider);
 }
 
+// 需要登录的厂商 → 查它额度用的来源名。目前只有 agy 靠登录态；其他厂商不靠登录，返回 null
+export function loginSourceOf(prov) {
+  return prov?.quota?.provider === "antigravity" ? "agy" : null;
+}
+
+// 厂商登录状态，给主模型一个明确结论，不用从额度数字反推：
+//   "expired" 已确认登录失效（复核也查不到额度）｜"ok" 最近一次额度查询成功，即已登录｜"unknown" 还没查过
+// 不需要登录的厂商返回 null
+export function loginState(prov, stateDir = STATE_DIR) {
+  const src = loginSourceOf(prov);
+  if (!src) return null;
+  const s = loadCache(stateDir).sources?.[src];
+  if (s?.authRequired) return "expired";
+  if (s?.rows?.length) return "ok";
+  return "unknown";
+}
+
 // 给主模型的登录提醒：有厂商登录失效时，每条消息都让主模型提醒用户去登录
 export function loginReminder(cfg, blocked = loginRequiredProviders(STATE_DIR)) {
   const names = Object.entries(cfg.providers || {})
@@ -814,6 +831,10 @@ export function compactStatus(cfg, rows) {
       parts.push(`  - ${name}：登录已失效（不要派给它）`);
       continue;
     }
+    // 靠登录态的厂商（agy）单独写一行登录状态，主模型据此判断能不能派，不用从额度数字反推
+    const ls = loginState(prov);
+    if (ls === "ok") parts.push(`  - ${name}：已登录，可以派单`);
+    else if (ls === "unknown") parts.push(`  - ${name}：登录状态待确认（运行 relay quota 刷新额度后可知）`);
     for (const pool of providerPools(prov)) {
       const st = poolStatus(cfg, rows, prov.quota.provider, pool);
       const label = providerPools(prov).length > 1 ? `${name}/${pool}` : name;
