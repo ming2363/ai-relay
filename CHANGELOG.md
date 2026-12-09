@@ -4,6 +4,15 @@ English | [中文](CHANGELOG.zh-CN.md)
 
 All notable changes to ai-relay and its panel ai-relay-status, newest first. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## v0.30.8
+
+<sub>2026-12-09</sub>
+
+### Fixed
+
+- **Scheduled quota probes no longer record agy keychain jitter as an expired login**: v0.30.7 added the re-check only to the dispatch path. The panel's periodic quota refresh (`relay quota`) still set the expired flag the first time agy reported "not logged in"; automatic refreshes then stopped probing agy, only a manual `relay quota --force` cleared it, and every message in the meantime asked the user to sign in again. Now a "not logged in" result from the quota probe is re-checked once: if the quota comes back it is recorded as usual, and the flag is set only when both attempts report "not logged in". Other errors such as network failures are neither re-checked nor recorded as expired.
+- **Scheduled quota probes run in headless mode**: the probe sets `AGY_CLI_NONINTERACTIVE_HEADLESS=1`, so even a genuinely expired login only exits with an error and never opens a Google sign-in page in the browser.
+
 ## v0.30.7
 
 <sub>2026-12-02</sub>

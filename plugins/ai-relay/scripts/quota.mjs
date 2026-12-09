@@ -297,7 +297,7 @@ export function parseAgyUsage(text, now) {
 }
 
 export function agyRows(bin, cwd, now, { headless = false } = {}) {
-  // 无头模式下 agy 鉴权失败只报错退出，不会拉起浏览器登录页（复核探测用）
+  // 无头模式下 agy 鉴权失败只报错退出，不会拉起浏览器登录页（额度查询和登录复核都用它）
   const env = headless ? { ...process.env, AGY_CLI_NONINTERACTIVE_HEADLESS: "1" } : process.env;
   const res = spawnSync(bin, ["-p", "/usage", "--output-format", "text", "--print-timeout", "20s", "--sandbox", "--mode", "plan"], {
     cwd,
@@ -335,13 +335,25 @@ export function refreshCache({ stateDir, claudeLimits, agyBin, force = false, no
   }
   fs.mkdirSync(stateDir, { recursive: true });
   if (agyBin && shouldProbeAgy(initial.sources?.agy, now, force) && claimAgyProbe(stateDir, now, force)) {
-    fs.mkdirSync(path.join(stateDir, "probe"), { recursive: true });
+    const probeDir = path.join(stateDir, "probe");
+    fs.mkdirSync(probeDir, { recursive: true });
+    // 用无头模式查：真登录失效时只报错退出，不会在浏览器里弹登录页
+    const probe = () => ({ ok: true, rows: agyRows(agyBin, probeDir, now, { headless: true }) });
+    const failed = (e) => ({ ok: false, error: String(e.message || e).slice(0, 200) });
     try {
-      const rows = agyRows(agyBin, path.join(stateDir, "probe"), now);
-      if (rows !== null) updates.agy = { ok: true, rows };
+      updates.agy = probe();
     } catch (e) {
-      const error = String(e.message || e).slice(0, 200);
-      updates.agy = { ok: false, error, authRequired: isAgyAuthError(error) };
+      updates.agy = failed(e);
+      // 报"未登录"先复核一次：读 macOS 钥匙串偶尔超时，令牌还有效 agy 却按未登录处理。
+      // 第二次查得到额度就是抖动，照常记额度；两次都报未登录才记失效（之后不再自动查，只认 --force）
+      if (isAgyAuthError(updates.agy.error)) {
+        try {
+          updates.agy = probe();
+        } catch (e2) {
+          updates.agy = failed(e2);
+          updates.agy.authRequired = isAgyAuthError(updates.agy.error);
+        }
+      }
     }
   }
   const file = cachePath(stateDir);

@@ -23,15 +23,47 @@ test("登录失效后不再自动重查，只有 --force 才查", () => {
   const agy = fakeAgy(dir, { auth: true });
   const t0 = Date.now();
   const c1 = refreshCache(opts(dir, agy.bin, t0));
-  assert.equal(agy.calls(), 1);
+  // 第一次报未登录后复核一次，两次都失败才记失效
+  assert.equal(agy.calls(), 2);
   assert.equal(c1.sources.agy.authRequired, true);
   // 之后每条消息、过了很久，都不再跑 agy
   refreshCache(opts(dir, agy.bin, t0 + 1000));
   refreshCache(opts(dir, agy.bin, t0 + 24 * 3600_000));
-  assert.equal(agy.calls(), 1);
+  assert.equal(agy.calls(), 2);
   // 用户重新登录后手动 --force
   refreshCache(opts(dir, agy.bin, t0 + 24 * 3600_000 + 60_000, true));
-  assert.equal(agy.calls(), 2);
+  assert.equal(agy.calls(), 4);
+});
+
+test("额度查询碰上钥匙串抖动（第一次报未登录、复核查得到）：照常记额度，不记失效", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-probe-"));
+  const bin = path.join(dir, "agy");
+  const log = path.join(dir, "calls.log");
+  const envLog = path.join(dir, "env.log");
+  // 第一次调用报未登录，之后正常返回额度；每次记下是否带了无头模式环境变量
+  fs.writeFileSync(
+    bin,
+    `#!/bin/sh\necho "$AGY_CLI_NONINTERACTIVE_HEADLESS" >> "${envLog}"\necho x >> "${log}"\n` +
+      `if [ "$(wc -l < "${log}")" -le 1 ]; then echo "Authentication required. https://accounts.google.com/o/oauth2/auth?x=1" >&2; exit 1; fi\n` +
+      `printf "Gemini Models\\tFive hour window\\t50%%\\t\\n"\n`,
+    { mode: 0o755 },
+  );
+  const c = refreshCache(opts(dir, bin, Date.now()));
+  assert.equal(c.sources.agy.authRequired, undefined);
+  assert.equal(c.sources.agy.error, null);
+  assert.equal(c.sources.agy.rows.length, 1);
+  // 两次都用无头模式，不会弹浏览器登录页
+  assert.deepEqual(fs.readFileSync(envLog, "utf8").split("\n").filter(Boolean), ["1", "1"]);
+});
+
+test("额度查询失败但不是未登录（如网络错误）：不复核、不记失效", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-probe-"));
+  const bin = path.join(dir, "agy");
+  const log = path.join(dir, "calls.log");
+  fs.writeFileSync(bin, `#!/bin/sh\necho x >> "${log}"\necho "network error" >&2; exit 1\n`, { mode: 0o755 });
+  const c = refreshCache(opts(dir, bin, Date.now()));
+  assert.equal(fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length, 1);
+  assert.equal(c.sources.agy.authRequired, false);
 });
 
 test("普通失败也按 5 分钟退避，不是下一条消息马上重查", () => {
