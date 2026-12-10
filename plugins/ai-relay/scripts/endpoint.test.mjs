@@ -151,11 +151,11 @@ test("地址去掉末尾斜杠和 /v1；打码按原文替换", () => {
   assert.equal(maskSecretValue("没有", SECRET), "没有");
 });
 
-test("只读只用 plan；可写按最高权限替换参数；grok 命令行保持原样", () => {
+test("只读只用 dontAsk；可写按最高权限替换参数；grok 命令行保持原样", () => {
   const cfg = runtimeCfg();
   const base = { provider: "maas", pool: "maas", model: "qwen3.8-max", cwd: "/work", wrappedPrompt: "任务" };
   const readArgs = assembleArgs(cfg, { ...base, write: false });
-  assert.deepEqual(readArgs, ["--model", "qwen3.8-max", "--permission-mode", "plan", "--bare", "-p", "任务", "--output-format", "json"]);
+  assert.deepEqual(readArgs, ["--model", "qwen3.8-max", "--permission-mode", "dontAsk", "--bare", "-p", "任务", "--output-format", "json"]);
   assert.equal(readArgs.includes("--dangerously-skip-permissions"), false);
   assert.equal(readArgs.join(" ").includes(SECRET), false);
 
@@ -319,6 +319,22 @@ process.stderr.write("错误流 " + key);
     assert.equal(plain.result, undefined);
     assert.equal(plain.usage, undefined);
     assert.equal(fs.readFileSync(path.join(work.jobs, "job-text.log"), "utf8"), "原样文本，不是 JSON");
+
+    // 有操作被拒、Claude Code 以退出码 1 结束但结果已正常完成：记完成并标出被拒
+    const denials = '[{ tool_name: "Bash", tool_input: { command: "git remote get-url origin" } }]';
+    const denied = await run("job-denied", `process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "审查完成", permission_denials: ${denials} })); process.exit(1);`);
+    assert.equal(denied.status, "done");
+    assert.equal(denied.exitCode, 1);
+    assert.equal(denied.permissionDenied, true);
+    assert.equal(denied.result, "审查完成");
+    // 没有被拒清单、或对方报错、或结果为空：退出码非 0 仍记失败
+    const noDenial = await run("job-exit1", `process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "半截" })); process.exit(1);`);
+    assert.equal(noDenial.status, "failed");
+    assert.equal(noDenial.permissionDenied, false);
+    const errored = await run("job-denied-error", `process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "出错", permission_denials: ${denials} })); process.exit(1);`);
+    assert.equal(errored.status, "failed");
+    const empty = await run("job-denied-empty", `process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "  ", permission_denials: ${denials} })); process.exit(1);`);
+    assert.equal(empty.status, "failed");
   } finally {
     work.cleanup();
   }

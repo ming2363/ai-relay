@@ -396,6 +396,19 @@ function migrateEffortArgs(cfg, def) {
   });
 }
 
+// 只读改用 dontAsk（0.30.9）：Claude Code 的 plan 模式遇到要审批的命令会去调自动模式的服务端安全检查，
+// 走第三方接口时检查跑不了，进程以退出码 1 结束；dontAsk 直接拒绝、不调检查。只改原样的 plan，用户自定义的不动
+function migrateClaudeReadMode(cfg) {
+  return migrateOnce(cfg, "claude-read-dontask-0.30.9", () => {
+    for (const p of Object.values(cfg.providers || {})) {
+      const read = p?.cli?.bin === "claude" ? p.cli.read : null;
+      if (Array.isArray(read) && read.length === 2 && read[0] === "--permission-mode" && read[1] === "plan") {
+        p.cli.read = ["--permission-mode", "dontAsk"];
+      }
+    }
+  });
+}
+
 // Gemini Hydrogen（0.24）：归池规则、gemini 池模型、默认模型、快问路由。用户改过的默认模型和路由不动
 const OLD_GEMINI_DEFAULT = "gemini-3.8-flash-high";
 const OLD_QUICK_ENTRY = "agy:gemini:gemini-3.8-flash-medium";
@@ -508,6 +521,7 @@ export function migrateModelFields(cfg, def) {
   if (migrateQuickRoute(cfg)) changed = true;
   if (migrateEffortArgs(cfg, def)) changed = true;
   if (migrateCarbon(cfg, def)) changed = true;
+  if (migrateClaudeReadMode(cfg)) changed = true;
   const freshDefaults = new Set();
   for (const [name, dp] of Object.entries(def.providers || {})) {
     const p = cfg.providers?.[name];

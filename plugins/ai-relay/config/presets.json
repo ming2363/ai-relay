@@ -112,7 +112,7 @@
       ],
       "read": [
         "--permission-mode",
-        "plan"
+        "dontAsk"
       ],
       "write": [
         "--permission-mode",

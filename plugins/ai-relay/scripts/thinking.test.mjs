@@ -54,7 +54,7 @@ test("旧配置升级：Grok 删固定 --reasoning-effort xhigh 并补 cli.effor
   assert.equal(agy.defaultModels.gemini, "gemini-4-hydrogen-xhigh");
   assert.equal(agy.poolLabels.gemini, "Gemini Neon / Hydrogen / Flash");
   assert.ok(cfg.routes.quick.includes("agy:gemini:default"));
-  assert.deepEqual(cfg.migrated, ["max-thinking", "gemini-hydrogen", "gemini-neon", "read-route-0.27", "quick-route-0.28", "effort-args-0.29", "gemini-carbon-0.30"]);
+  assert.deepEqual(cfg.migrated, ["max-thinking", "gemini-hydrogen", "gemini-neon", "read-route-0.27", "quick-route-0.28", "effort-args-0.29", "gemini-carbon-0.30", "claude-read-dontask-0.30.9"]);
 });
 
 test("旧配置升级只做一次：用户改过的默认模型不覆盖，升级后删掉的不再加回", () => {
@@ -535,4 +535,20 @@ test("Codex pretool-hook 第一行：--effort 优先于「思考：」优先于�
   } finally {
     fs.rmSync(codexHome, { recursive: true, force: true });
   }
+});
+
+test("旧配置升级：Claude Code 命令行的只读 plan 改成 dontAsk，自定义的只读参数和 grok 不动", () => {
+  const cfg = oldCfg();
+  cfg.providers.maas.cli = { ...(cfg.providers.maas.cli || {}), bin: "claude", read: ["--permission-mode", "plan"] };
+  cfg.providers.kimi = { cli: { bin: "claude", read: ["--permission-mode", "plan", "--allowedTools", "Read"] } };
+  cfg.providers.grok.cli.read = ["--permission-mode", "plan"];
+  migrateModelFields(cfg, DEF);
+  assert.deepEqual(cfg.providers.maas.cli.read, ["--permission-mode", "dontAsk"]);
+  assert.deepEqual(cfg.providers.kimi.cli.read, ["--permission-mode", "plan", "--allowedTools", "Read"]);
+  assert.deepEqual(cfg.providers.grok.cli.read, ["--permission-mode", "plan"]);
+  assert.ok(cfg.migrated.includes("claude-read-dontask-0.30.9"));
+  // 只跑一次：迁移后用户再改回 plan 不会被覆盖
+  cfg.providers.maas.cli.read = ["--permission-mode", "plan"];
+  migrateModelFields(cfg, DEF);
+  assert.deepEqual(cfg.providers.maas.cli.read, ["--permission-mode", "plan"]);
 });

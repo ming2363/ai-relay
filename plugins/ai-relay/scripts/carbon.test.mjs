@@ -92,6 +92,7 @@ test("旧配置升级（无 Carbon）：补齐 gemini 池三档、归池规则�
     "quick-route-0.28",
     "effort-args-0.29",
     "gemini-carbon-0.30",
+    "claude-read-dontask-0.30.9",
   ]);
 });
 

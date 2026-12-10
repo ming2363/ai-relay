@@ -4,6 +4,15 @@ English | [中文](CHANGELOG.zh-CN.md)
 
 All notable changes to ai-relay and its panel ai-relay-status, newest first. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## v0.30.9
+
+<sub>2026-12-10</sub>
+
+### Fixed
+
+- **Read-only tasks on custom-endpoint workers (such as glm via maas) are no longer recorded as failed**: in `plan` mode, Claude Code sends any command that needs approval (such as `git remote get-url origin`) to auto mode's server-side safety check, which cannot run through a third-party endpoint. The command was refused, the process exited with code 1, and a complete review report was recorded as "failed", lowering the worker's reliability score. Read-only tasks now use `dontAsk` mode, which refuses such commands without calling the check, so the process exits normally. An unmodified `plan` in existing configs is migrated automatically; custom read-only arguments are left alone.
+- **Jobs with refused actions but a complete result are recorded as done**: when Claude Code returns a normal result (`subtype: success`, no `is_error`, non-empty `result`) but exits non-zero because some actions were refused, the job is recorded as done and flagged as having refused actions. Refusals are now detected from `permission_denials` in the result instead of only by matching English messages.
+
 ## v0.30.8
 
 <sub>2026-12-09</sub>

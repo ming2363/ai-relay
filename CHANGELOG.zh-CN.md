@@ -4,6 +4,15 @@
 
 ai-relay 及面板 ai-relay-status 的版本变化，新版本在前。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## v0.30.9
+
+<sub>2026-12-10</sub>
+
+### 修复
+
+- **自定义接口员工（如 maas 的 glm）做只读任务不再被误记为失败**：Claude Code 的 `plan` 模式遇到要审批的命令（如 `git remote get-url origin`）会去调自动模式的服务端安全检查，走第三方接口时这个检查跑不了，命令被拒后进程以退出码 1 结束，完整的审查报告也被记成"失败"并拉低可靠分。只读任务改用 `dontAsk` 模式：要审批的命令直接拒绝、不调检查，进程正常结束；已有配置里原样的 `plan` 自动迁移，用户自定义的只读参数不动。
+- **有操作被拒但结果完整时记为完成**：Claude Code 返回的结果正常（`subtype: success`、无 `is_error`、`result` 非空），只是有操作被拒导致退出码非 0 时，任务记为完成并标出"有操作因权限被拒"；被拒判断改读结果里的 `permission_denials`，不再只靠匹配英文文案。
+
 ## v0.30.8
 
 <sub>2026-12-09</sub>

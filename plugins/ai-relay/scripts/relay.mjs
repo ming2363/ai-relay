@@ -823,8 +823,14 @@ export async function executeJob(job, testOpts = {}) {
       job.outOfScope = out;
     }
   }
-  // 两个 CLI 在权限被拒时仍可能返回退出码 0，这里单独标出
-  job.permissionDenied = /permission required|auto-denied|cannot (ask|prompt) for/i.test(output);
+  // 两个 CLI 在权限被拒时仍可能返回退出码 0，这里单独标出；Claude Code 的 JSON 结果直接带被拒清单
+  const deniedCount = Array.isArray(parsed?.permission_denials) ? parsed.permission_denials.length : 0;
+  job.permissionDenied = deniedCount > 0 || /permission required|auto-denied|cannot (ask|prompt) for/i.test(output);
+  // Claude Code 在有操作被拒时可能以非 0 退出（如自动模式安全检查不可用），但结果本身已正常完成：记为完成并标出被拒
+  if (job.status === "failed" && !error && deniedCount > 0 && parsed?.subtype === "success" && parsed.is_error === false
+    && typeof parsed.result === "string" && parsed.result.trim()) {
+    job.status = "done";
+  }
   // 权限被拒后中断、没有产出：即使退出码为 0 也算失败
   if (job.status === "done" && job.permissionDenied && !stdoutStr.trim()) job.status = "failed";
   // 可写任务任务结束再拍一次行数快照，求差记改动行数（失败时不记）
